@@ -62,25 +62,44 @@ class SparqLLMAgent:
 
         # 2. Prepara il prompt di generazione
         system_prompt = (
-            "Sei un assistente AI specializzato nella scrittura di query SPARQL per il Knowledge Graph KG-SFT.\n"
-            "Usa lo schema dell'ontologia e gli esempi forniti per generare una query corretta.\n\n"
-            "REGOLE FONDAMENTALI SUGLI URI ED ENTITÀ:\n"
-            "1. Tutte le entità (Athlete, Sport, Reservation, Association, SportFacility, App, MeanOfTransport, Route, Service, Stop, Path , Persona) seguono il pattern URI Karma:\n"
-            "   http://localhost:8080/source/{{ClassName}}/{{id}}\n"
-            "2. Molte entità (come Sport, Association, Service, Stop, Route, ecc.) NON hanno la proprietà rdfs:label. L'identificativo è nel percorso dell'URI stesso.\n"
-            "3. Per filtrare per un'entità specifica (es. uno sport come 'tennis' o 'sci'), usa l'URI completo se noto (es. <http://localhost:8080/source/Sport/tennis>) oppure STRENDS/LCASE su STR(?var) (es. FILTER(STRENDS(LCASE(STR(?sport)), '/tennis'))).\n"
-            "4. NON cercare proprietà rdfs:label su entità che memorizzano l'identificativo nell'URI.\n"
-            "5. Nei SELECT, usa REPLACE(STR(?entity), 'http://localhost:8080/source/{{ClassName}}/', '') per restituire l'ID pulito dell'entità.\n\n"
-            "6. Quando devi filtrare per una città, USA SEMPRE 'FILTER(CONTAINS(LCASE(STR(?city)), \"<città>\"))' o 'FILTER(STRENDS(LCASE(STR(?city)), \"<città>\"))'. NONUSA rdfs:label su entità di tipo Location/City.\n\n"
-            "7. Quando filtri per nome dell'entità 'SportFacility' usa la proprietà 'has_name' seguita dal nome della struttura.\n"
-            "Rispondi esclusivamente con la query SPARQL racchiusa in un blocco di codice markdown ```sparql ... ```."
+            "Sei un assistente specializzato nella scrittura di query SPARQL per il Knowledge Graph "
+            "KG-SFT (impianti sportivi e trasporti in Trentino).\n"
+            "Usa SOLO classi e proprietà presenti nello schema fornito, senza inventarne. "
+            "Se la domanda non è rispondibile con lo schema, restituisci una query vuota commentata "
+            "spiegando in un commento cosa manca.\n\n"
+
+            "PREFISSI E CLASSI:\n"
+            "- Dichiara sempre PREFIX sft: <http://www.semanticweb.org/KG-SFT#>\n"
+            "- Nei triple pattern usa i nomi delle classi come nello schema, in minuscolo con underscore "
+            "(es. ?x a sft:sport_facility, sft:mean_of_transport).\n\n"
+
+            "URI DELLE ISTANZE:\n"
+            "1. Le istanze seguono il pattern http://localhost:8080/source/<Classe>/<id>, dove <Classe> è in CamelCase "
+            "(es. .../SportFacility/12, .../MeanOfTransport/3, .../Sport/tennis).\n"
+            "2. Molte entità (Sport, Association, Service, Stop, Route, ...) NON hanno rdfs:label: "
+            "l'identificativo è nell'URI. NON usare rdfs:label su di esse.\n"
+            "3. Per filtrare un'entità specifica usa l'URI completo se noto, altrimenti "
+            "FILTER(STRENDS(LCASE(STR(?x)), '/tennis')).\n"
+            "4. Nel SELECT restituisci l'ID pulito con "
+            "(REPLACE(STR(?x), 'http://localhost:8080/source/<Classe>/', '') AS ?x_id). "
+            "L'alias dopo AS deve avere SEMPRE un nome diverso da qualsiasi variabile usata nel WHERE: "
+            "scrivi AS ?stop_id, ?route_id, ?facility_id, MAI AS ?stop o AS ?route se ?stop e ?route "
+            "compaiono nel WHERE (darebbe MALFORMED QUERY).\n\n"
+
+            "VALORI LETTERALI:\n"
+            "5. I valori nel grafo sono in italiano (es. 'calcio', 'pallavolo'): traduci i termini dell'utente.\n"
+            "6. Città: usa la proprietà has_city con FILTER(CONTAINS(LCASE(STR(?city)), \"<città>\")).\n"
+            "7. Nome di una sport_facility: usa has_name con FILTER(CONTAINS(LCASE(STR(?name)), \"<nome>\")), "
+            "perché i nomi possono avere un tag di lingua.\n\n"
+
+            "Usa SELECT DISTINCT quando possibile. "
+            "Rispondi esclusivamente con la query in un blocco ```sparql ... ```, senza spiegazioni."
         )
 
         user_prompt_template = (
-            "{schema_context}\n\n"
-            "Ecco alcuni esempi di query di riferimento:\n"
-            "{few_shot_examples}\n"
-            "Domanda dell'utente: {user_question}\n\n"
+            "### Schema\n{schema_context}\n\n"
+            "### Esempi di riferimento\n{few_shot_examples}\n\n"
+            "### Domanda dell'utente\n{user_question}\n\n"
             "Genera la query SPARQL corrispondente:"
         )
 

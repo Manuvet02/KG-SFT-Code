@@ -52,14 +52,18 @@ def load_void_schema(file_path: str = VOID_PATH) -> dict:
     g = rdflib.Graph()
     g.parse(file_path, format="turtle")
 
-    #Recupera le classi e il conteggio delle istanze
-    classes_query = """
+    print(len(g), "triples loaded from VoID file.")
+    print(len(list(g.query("""PREFIX void: <http://rdfs.org/ns/void#>SELECT ?c WHERE { ?p void:class ?c }"""))))
+
+    KG_URI = "http://www.semanticweb.org/KG-SFT#"
+
+    classes_query = f"""
     PREFIX void: <http://rdfs.org/ns/void#>
-    SELECT ?class ?entities WHERE {
-        ?partition a void:Dataset ;
-                   void:class ?class ;
-                   void:entities ?entities .
-    }
+    SELECT DISTINCT ?class ?entities WHERE {{
+        ?partition void:class ?class ;
+                void:entities ?entities .
+        FILTER(STRSTARTS(STR(?class), "{KG_URI}"))
+    }}
     """
     
     classes = {}
@@ -73,39 +77,43 @@ def load_void_schema(file_path: str = VOID_PATH) -> dict:
         }
 
     #Recupera le proprietà associate a ciascuna classe e i loro range/datatypes
+    def short(uri: str) -> str:
+        return uri.split("#")[-1] if "#" in uri else uri.split("/")[-1]
+    
     props_query = """
-    PREFIX void: <http://rdfs.org/ns/void#>
-    SELECT ?class ?property ?datatype ?targetClass WHERE {
-        ?classPartition void:class ?class ;
-                        void:propertyPartition ?propPartition .
-        ?propPartition void:property ?property .
-        OPTIONAL { ?propPartition void:datatype ?datatype }
-        OPTIONAL { ?propPartition void:classPartition/void:class ?targetClass }
-    }
+        PREFIX void: <http://rdfs.org/ns/void#>
+        PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
+        SELECT ?class ?property ?range WHERE {
+            ?classPartition void:class ?class ;
+                            void:propertyPartition ?propPartition .
+            ?propPartition void:property ?property .
+            OPTIONAL { ?propPartition rdfs:range ?range }
+        }
     """
 
+    RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type"
+
+    # Process the results of the properties query
     for row in g.query(props_query):
         cls_uri = str(row[0])
         prop_uri = str(row[1])
-        datatype = str(row[2]) if row[2] else None
-        target_class = str(row[3]) if row[3] else None
+        range_uri = str(row[2]) if row[2] else None
 
-        if cls_uri in classes:
-            prop_name = prop_uri.split("#")[-1] if "#" in prop_uri else prop_uri.split("/")[-1]
-            
-            # Determina il tipo/range
-            if datatype:
-                range_type = datatype.split("#")[-1]
-            elif target_class:
-                range_type = target_class.split("#")[-1] if "#" in target_class else target_class.split("/")[-1]
-                range_type = f"relation to {range_type}"
-            else:
-                range_type = "unknown"
+        if cls_uri not in classes or prop_uri == RDF_TYPE:
+            continue
 
-            classes[cls_uri]["properties"][prop_uri] = {
-                "name": prop_name,
-                "range": range_type
-            }
+        if range_uri is None:
+            range_type = "unknown"
+        elif range_uri.startswith(KG_URI):
+            range_type = f"relation to {short(range_uri)}"
+        else:
+            range_type = short(range_uri)   # string, langString, ...
+
+        entry = classes[cls_uri]["properties"].setdefault(
+            prop_uri, {"name": short(prop_uri), "range": []}
+        )
+        if range_type not in entry["range"]:
+            entry["range"].append(range_type)
 
     return classes
 
