@@ -1,6 +1,5 @@
 """Deterministic iTelos context preparation from CQ, OWL and VoID data."""
 
-import json
 import os
 import re
 
@@ -214,6 +213,73 @@ def define_entities(knowledge: dict, void_schema: dict) -> dict:
     return {"mapped_terms": mapped, "unsupported_terms": sorted(set(unsupported))}
 
 
+def _md_value(value: str) -> str:
+    """Keep user or CQ text on one Markdown line and escape table/list separators."""
+    return " ".join(str(value).replace("|", "\\|").split())
+
+
+def _md_terms(values: list[str]) -> str:
+    return ", ".join(f"`{value}`" for value in values) if values else "nessuno"
+
+
+def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entities: dict) -> str:
+    """Render the four precomputed iTelos stages as compact prompt-friendly Markdown."""
+    lines = ["## Purpose Definition", f"Richiesta: {_md_value(purpose['request'])}", "CQ recuperate:"]
+    if purpose["cq_candidates"]:
+        for candidate in purpose["cq_candidates"]:
+            lines.extend([
+                f"- **CQ {candidate['rank']}**: {_md_value(candidate['cq'])}",
+                f"  - Forma query: `{candidate['query_form']}`; variabili restituite: {_md_terms(candidate['projected_variables'])}",
+                f"  - Termini della query CQ: {_md_terms(candidate['query_terms'])}",
+            ])
+    else:
+        lines.append("- Nessuna CQ recuperata.")
+
+    lines.extend(["", "## Language Definition", "Termini OWL candidati:"])
+    if language["matched_terms"]:
+        for term in language["matched_terms"]:
+            detail = f"- **`{term['term']}`** ({term['kind']}; origine: {term['matched_from']})"
+            if term["labels"]:
+                detail += f" — label: {', '.join(_md_value(label) for label in term['labels'])}"
+            if term["domain"]:
+                detail += f"; domain: {_md_terms(term['domain'])}"
+            if term["range"]:
+                detail += f"; range: {_md_terms(term['range'])}"
+            lines.append(detail)
+    else:
+        lines.append("- Nessun termine OWL candidato trovato.")
+
+    lines.extend([
+        "", "## Knowledge Definition",
+        f"- Entità candidate: {_md_terms(knowledge['candidate_entities'])}",
+        f"- Relazioni candidate: {_md_terms(knowledge['candidate_relations'])}",
+        f"- Attributi candidati: {_md_terms(knowledge['candidate_attributes'])}",
+        f"- Variabili di risposta suggerite dalle CQ: {_md_terms(knowledge['answer_variables_from_cqs'])}",
+        "- Evidenza CQ:",
+    ])
+    if knowledge["cq_evidence"]:
+        for evidence in knowledge["cq_evidence"]:
+            lines.append(f"  - {_md_value(evidence['cq'])}: {_md_terms(evidence['terms'])}")
+    else:
+        lines.append("  - Nessuna corrispondenza diretta con i termini OWL candidati.")
+
+    lines.extend(["", "## Entity Definition", "Mapping VoID ammessi:"])
+    if entities["mapped_terms"]:
+        for term in entities["mapped_terms"]:
+            if term["kind"] == "class":
+                lines.append(f"- **`{term['term']}`** → classe VoID `{term['void_class']}`")
+            else:
+                mappings = "; ".join(
+                    f"domain `{mapping['domain_class']}`, range {_md_terms(mapping['range'])}"
+                    for mapping in term["void_property_mappings"]
+                )
+                lines.append(f"- **`{term['term']}`** ({term['kind']}) → proprietà VoID; {mappings}")
+    else:
+        lines.append("- Nessun mapping disponibile.")
+    lines.append(f"- Termini senza mapping VoID: {_md_terms(entities['unsupported_terms'])}")
+    return "\n".join(lines)
+
+
 def build_itelos_context(user_question: str, examples: list[dict], void_schema: dict) -> str:
     """Run Purpose, Language, Knowledge and Entity preparation without LLM calls."""
     if not os.path.exists(TELEOLOGY_PATH):
@@ -225,10 +291,4 @@ def build_itelos_context(user_question: str, examples: list[dict], void_schema: 
     language = define_language(user_question, purpose, ontology)
     knowledge = define_knowledge(purpose, language)
     entities = define_entities(knowledge, void_schema)
-
-    return json.dumps({
-        "purpose_definition": purpose,
-        "language_definition": language,
-        "knowledge_definition": knowledge,
-        "entity_definition": entities,
-    }, ensure_ascii=False, indent=2)
+    return render_itelos_markdown(purpose, language, knowledge, entities)

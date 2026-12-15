@@ -4,18 +4,18 @@ from typing import Optional
 
 @dataclass
 class PropertyInfo:
-    """Rappresenta una proprietà usata da una classe, con il suo range dedotto empiricamente."""
+    #Rappresenta i range empirici di una proprietà per una classe del KG.
 
     iri: str
     domain: Optional[str] = None          # IRI della classe da cui è stata estratta
-    range_class: Optional[str] = None     # IRI della classe target, se object property
-    datatype: Optional[str] = None        # xsd:string, xsd:integer... se datatype property
     is_object_property: bool = False
+    range_classes: list[str] = field(default_factory=list)
+    datatypes: list[str] = field(default_factory=list)
 
 
 @dataclass
 class ClassInfo:
-    """Rappresenta una classe del dataset con conteggio istanze e proprietà associate."""
+    #Rappresenta una classe del dataset con conteggio istanze e proprietà associate.
 
     iri: str
     entity_count: int = 0
@@ -25,7 +25,7 @@ class ClassInfo:
 
 @dataclass
 class DatasetInfo:
-    """Aggregato finale passato al serializer per generare il VoID."""
+    #Aggregato finale passato al serializer per generare il VoID.
 
     triples: int = 0
     entities: int = 0

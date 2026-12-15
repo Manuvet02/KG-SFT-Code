@@ -779,7 +779,6 @@
     <owl:Class rdf:about="http://www.semanticweb.org/KG-SFT#mean_of_transport">
         <rdfs:subClassOf rdf:resource="http://schema.org/Object"/>
         <rdfs:comment xml:lang="en">Veicle type</rdfs:comment>
-        <rdfs:label>Sport Facility</rdfs:label>
     </owl:Class>
     
 

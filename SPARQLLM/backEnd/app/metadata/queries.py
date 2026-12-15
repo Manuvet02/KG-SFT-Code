@@ -1,95 +1,137 @@
-# Query dataset (globali)
-TRIPLES = """
+"""SPARQL templates scoped to KG-SFT instance data and vocabulary."""
+
+KG_NAMESPACE = "http://www.semanticweb.org/KG-SFT#"
+INSTANCE_NAMESPACE = "http://localhost:8080/source/"
+
+_DATA_SUBJECT_FILTER = f'STRSTARTS(STR(?s), "{INSTANCE_NAMESPACE}")'
+_SFT_CLASS_FILTER = f'STRSTARTS(STR(?class), "{KG_NAMESPACE}")'
+_SFT_PROPERTY_FILTER = f'STRSTARTS(STR(?property), "{KG_NAMESPACE}")'
+
+
+# Dataset statistics. Count data triples about KG-SFT instances and entities
+# explicitly typed with a KG-SFT class, excluding ontology/schema resources.
+TRIPLES = f"""
     SELECT (COUNT(*) AS ?count)
-    WHERE {
-        ?s ?p ?o
-    }
+    WHERE {{
+        ?s ?p ?o .
+        FILTER({_DATA_SUBJECT_FILTER})
+    }}
 """
 
-ENTITIES = """
+ENTITIES = f"""
     SELECT (COUNT(DISTINCT ?s) AS ?count)
-    WHERE {
-        ?s ?p ?o
-    }
-"""
-
-CLASSES = """
-    SELECT (COUNT(DISTINCT ?class) AS ?count)
-    WHERE {
-        ?s a ?class
-    }
-"""
-
-PROPERTIES = """
-    SELECT (COUNT(DISTINCT ?property) AS ?count)
-    WHERE {
-        ?s ?property ?o
-    }
-"""
-
-# Query di listing
-
-LIST_CLASSES = """
-    SELECT DISTINCT ?class
-    WHERE {
+    WHERE {{
         ?s a ?class .
-        FILTER(isIRI(?class))
-    }
+        FILTER({_DATA_SUBJECT_FILTER})
+        FILTER({_SFT_CLASS_FILTER})
+    }}
+"""
+
+CLASSES = f"""
+    SELECT (COUNT(DISTINCT ?class) AS ?count)
+    WHERE {{
+        ?s a ?class .
+        FILTER({_DATA_SUBJECT_FILTER})
+        FILTER({_SFT_CLASS_FILTER})
+    }}
+"""
+
+PROPERTIES = f"""
+    SELECT (COUNT(DISTINCT ?property) AS ?count)
+    WHERE {{
+        ?s ?property ?o .
+        FILTER({_DATA_SUBJECT_FILTER})
+        FILTER({_SFT_PROPERTY_FILTER})
+    }}
+"""
+
+
+# Class discovery is limited to KG-SFT classes used by KG-SFT instances.
+LIST_CLASSES = f"""
+    SELECT DISTINCT ?class
+    WHERE {{
+        ?s a ?class .
+        FILTER({_DATA_SUBJECT_FILTER})
+        FILTER({_SFT_CLASS_FILTER})
+    }}
     ORDER BY ?class
 """
 
-LIST_PROPERTIES = """
+
+LIST_PROPERTIES = f"""
     SELECT DISTINCT ?property
-    WHERE {
+    WHERE {{
         ?s ?property ?o .
-        FILTER(isIRI(?property))
-    }
+        FILTER({_DATA_SUBJECT_FILTER})
+        FILTER({_SFT_PROPERTY_FILTER})
+    }}
     ORDER BY ?property
 """
 
-# Query parametriche per classe
 
+# Per-class entity statistics and samples.
 ENTITIES_PER_CLASS = """
     SELECT (COUNT(DISTINCT ?s) AS ?count)
     WHERE {
-        ?s a <%s>
+        ?s a %s .
+        FILTER(STRSTARTS(STR(?s), "%s"))
     }
-"""
-
-PROPERTIES_OF_CLASS = """
-    SELECT DISTINCT ?property
-    WHERE {
-        ?s a <%s> ;
-        ?property ?o .
-        FILTER(isIRI(?property))
-    }
-    ORDER BY ?property
 """
 
 SAMPLE_RESOURCE = """
     SELECT ?s
     WHERE {
-        ?s a <%s>
+        ?s a %s .
+        FILTER(STRSTARTS(STR(?s), "%s"))
     }
+    ORDER BY ?s
     LIMIT 1
 """
 
-# Query parametriche per proprietà
-PROPERTY_DATATYPES = """
-    SELECT DISTINCT ?dt
+
+# Only KG-SFT predicates used by instances of the given KG-SFT class.
+PROPERTIES_OF_CLASS = """
+    SELECT DISTINCT ?property
     WHERE {
-        ?s <%s> ?o .
-        FILTER(isLiteral(?o))
-        BIND(DATATYPE(?o) AS ?dt)
+        ?s a %s ;
+           ?property ?o .
+        FILTER(STRSTARTS(STR(?s), "%s"))
+        FILTER(STRSTARTS(STR(?property), "%s"))
     }
-    LIMIT 5
+    ORDER BY ?property
 """
 
-PROPERTY_RANGE_CLASSES = """
-    SELECT DISTINCT ?class
+
+# Empirical ranges are measured only on the property values of the class.
+PROPERTY_DATATYPES = """
+    SELECT DISTINCT (DATATYPE(?o) AS ?dt)
     WHERE {
-        ?s <%s> ?o .
-        ?o a ?class .
+        ?s a %s ;
+           %s ?o .
+        FILTER(STRSTARTS(STR(?s), "%s"))
+        FILTER(isLiteral(?o))
     }
-    LIMIT 5
+    ORDER BY ?dt
+"""
+
+PROPERTY_RANGE_CLASSES = f"""
+    SELECT DISTINCT ?class
+    WHERE {{
+        ?s a %s ;
+           %s ?o .
+        ?o a ?class .
+        FILTER(STRSTARTS(STR(?s), "{INSTANCE_NAMESPACE}"))
+        FILTER(isIRI(?o))
+        FILTER({_SFT_CLASS_FILTER})
+    }}
+    ORDER BY ?class
+"""
+
+PROPERTY_HAS_IRI_OBJECT = """
+    ASK {
+        ?s a %s ;
+           %s ?o .
+        FILTER(STRSTARTS(STR(?s), "%s"))
+        FILTER(isIRI(?o))
+    }
 """

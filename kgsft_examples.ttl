@@ -230,19 +230,20 @@ ex:cq11
     rdfs:comment "What is the average travel time by public transport to a facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
     sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+                PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
 
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	(AVG(?time) AS ?avg_time)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-     	sft:has_meanOfTransport ?mean_of_transport .
+    SELECT
+        (REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/", "") AS ?id)
+        (AVG(xsd:decimal(?time)) AS ?avg_time)
+    WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_meanOfTransport ?mean_of_transport .
 
-   ?route a sft:route ;
-     	sft:has_meanOfTransport ?mean_of_transport ;
-     	sft:has_time ?time .
-}
-GROUP BY ?sport_facility""" ;
+        ?route a sft:route ;
+            sft:has_meanOfTransport ?mean_of_transport ;
+            sft:has_time ?time .
+    }
+    GROUP BY ?sport_facility""" ;
     schema:keywords "sport facility, route, travel time, transport, average" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
@@ -332,14 +333,10 @@ WHERE {
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ16
-# NOTE: uses predicate has_walkby (no underscore). Cross-check against
-# has_walk_by used elsewhere for the same concept - likely the same
-# property with an inconsistent name, needs to be resolved to a single
-# canonical spelling before building the final VoID/ontology.
 
 ex:cq16
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
-    rdfs:comment "Are there any sports facilities that are difficult to access due to limited transportation? (NOTE: check has_walkby vs has_walk_by spelling)"@en ;
+    rdfs:comment "Are there any sports facilities that are difficult to access due to limited transportation?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
     sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
 

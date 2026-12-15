@@ -70,10 +70,10 @@ class VoidSerializer:
         g.add((class_partition, VOID.propertyPartition, prop_partition))
         g.add((prop_partition, VOID.property, URIRef(property_info.iri)))
 
-        if property_info.is_object_property and property_info.range_class:
-            g.add((prop_partition, RDFS.range, URIRef(property_info.range_class)))
-        elif property_info.datatype:
-            g.add((prop_partition, RDFS.range, URIRef(property_info.datatype)))
+        for range_class in property_info.range_classes:
+            g.add((prop_partition, RDFS.range, URIRef(range_class)))
+        for datatype in property_info.datatypes:
+            g.add((prop_partition, RDFS.range, URIRef(datatype)))
 
     @staticmethod
     def _class_local_name(class_iri: str) -> str:
