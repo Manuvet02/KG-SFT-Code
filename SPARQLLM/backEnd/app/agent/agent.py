@@ -15,13 +15,15 @@ for p in [agent_dir, app_dir, backend_dir]:
 
 
 try:
-    from .loaders import get_schema_context
+    from .loaders import get_schema_context, load_void_schema
     from .retriever import ExampleRetriever
     from .llm import get_llm
+    from .itelos_context import build_itelos_context
 except ImportError:
-    from loaders import get_schema_context
+    from loaders import get_schema_context, load_void_schema
     from retriever import ExampleRetriever
     from llm import get_llm
+    from itelos_context import build_itelos_context
 
 from config import EXAMPLES_PATH, VOID_PATH
 from client import GraphDBClient
@@ -50,6 +52,7 @@ class SparqLLMAgent:
         self.llm = get_llm(temperature=0.0)
         self.db_client = GraphDBClient()
         self.schema_context = get_schema_context()
+        self.void_schema = load_void_schema()
 
     #Genera una query SPARQL per la domanda, con loop di validazione e correzione
     def generate_query(self, user_question: str, max_retries: int = 10) -> str:
@@ -60,6 +63,8 @@ class SparqLLMAgent:
         for i, ex in enumerate(relevant_examples, 1):
             few_shot_str += f"Esempio {i}:\nDomanda: {ex['question']}\nQuery:\n```sparql\n{ex['query']}\n```\n\n"
 
+        # Contesto iTelos preparato localmente: nessuna chiamata LLM aggiuntiva.
+        itelos_context = build_itelos_context(user_question, relevant_examples, self.void_schema)
         # 2. Prepara il prompt di generazione
         system_prompt = (
             "Sei un assistente specializzato nella scrittura di query SPARQL per il Knowledge Graph "
@@ -67,6 +72,17 @@ class SparqLLMAgent:
             "Usa SOLO classi e proprietà presenti nello schema fornito, senza inventarne. "
             "Se la domanda non è rispondibile con lo schema, restituisci una query vuota commentata "
             "spiegando in un commento cosa manca.\n\n"
+
+            "Applica i passaggi iTelos usando il contesto fornito, senza aggiungere altre richieste al modello:\n"
+            "1. Purpose Definition: ricava intento, concetti, attributi e relazioni dalle CQ recuperate.\n"
+            "2. Language Definition: collega i termini dell'utente ai termini candidati della teleontologia.\n"
+            "3. Knowledge Definition: usa domain e range per stabilire le informazioni necessarie.\n"
+            "4. Entity Definition: mappa solo su classi e proprietà presenti nello schema VoID.\n"
+            "Usa i risultati precomputati in ciascuna sezione del JSON iTelos come contesto per la query.\n"
+            "Genera pattern solo con classi e proprietà contenute in entity_definition.mapped_terms; "
+            "non usare proprietà VoID che non compaiono in quella lista.\n"
+            "Se un elemento essenziale non è mappabile, restituisci una query vuota commentata. "
+            "Non mostrare l'analisi: l'output deve contenere solo la query SPARQL.\n\n"
 
             "PREFISSI E CLASSI:\n"
             "- Dichiara sempre PREFIX sft: <http://www.semanticweb.org/KG-SFT#>\n"
@@ -99,6 +115,7 @@ class SparqLLMAgent:
         user_prompt_template = (
             "### Schema\n{schema_context}\n\n"
             "### Esempi di riferimento\n{few_shot_examples}\n\n"
+            "### Contesto iTelos\n{itelos_context}\n\n"
             "### Domanda dell'utente\n{user_question}\n\n"
             "Genera la query SPARQL corrispondente:"
         )
@@ -114,6 +131,7 @@ class SparqLLMAgent:
         response = chain.invoke({
             "schema_context": self.schema_context,
             "few_shot_examples": few_shot_str,
+            "itelos_context": itelos_context,
             "user_question": user_question
         })
         
@@ -216,7 +234,7 @@ class SparqLLMAgent:
             summary_chain = summary_prompt | self.llm
             summary_response = summary_chain.invoke({
                 "question": user_question,
-                "data": str(formatted_data[:10])  # limita a 10 righe per non saturare il contesto
+                "data": str(formatted_data)
             })
             result_dict["summary"] = summary_response.content
         except Exception as e:

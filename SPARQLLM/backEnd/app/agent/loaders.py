@@ -52,9 +52,6 @@ def load_void_schema(file_path: str = VOID_PATH) -> dict:
     g = rdflib.Graph()
     g.parse(file_path, format="turtle")
 
-    print(len(g), "triples loaded from VoID file.")
-    print(len(list(g.query("""PREFIX void: <http://rdfs.org/ns/void#>SELECT ?c WHERE { ?p void:class ?c }"""))))
-
     KG_URI = "http://www.semanticweb.org/KG-SFT#"
 
     classes_query = f"""

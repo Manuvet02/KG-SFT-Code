@@ -15,3 +15,4 @@ PARENT_DIR = os.path.dirname(WORKSPACE_DIR)  # c:/Users/manuv/Desktop/SPARQLLM
 
 EXAMPLES_PATH = os.path.join(PARENT_DIR, "kgsft_examples.ttl")
 VOID_PATH = os.path.join(PARENT_DIR, "kgsft_void.ttl")
+TELEOLOGY_PATH = os.path.join(WORKSPACE_DIR, "data", "KG-Teleology.owl")
