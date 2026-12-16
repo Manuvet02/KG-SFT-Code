@@ -75,7 +75,10 @@ def define_purpose(user_question: str, examples: list[dict]) -> dict:
         query = example.get("query", "")
         select_match = SELECT_RE.search(query)
         projected = sorted(set(VARIABLE_RE.findall(select_match.group(1)))) if select_match else []
-        terms = _query_terms(query)
+        profile = example.get("intent_profile", "")
+        query_terms = _query_terms(query)
+        profile_terms = _query_terms(profile)
+        terms = sorted(set(query_terms).union(profile_terms))
         if re.search(r"\bASK\b", query, re.IGNORECASE):
             query_form = "boolean"
         elif re.search(r"\bCOUNT\s*\(", query, re.IGNORECASE):
@@ -84,8 +87,18 @@ def define_purpose(user_question: str, examples: list[dict]) -> dict:
             query_form = "select"
         candidates.append({
             "rank": index,
+            "id": example.get("id", ""),
             "cq": example.get("question", ""),
             "keywords": example.get("keywords", ""),
+            "intent_profile": profile,
+            "profile_terms": profile_terms,
+            "retrieval_score": example.get("retrieval_score", 0.0),
+            "retrieval_matches": example.get("retrieval_matches", []),
+            "answerability": example.get("answerability", ""),
+            "query_status": example.get("query_status", ""),
+            "include_in_few_shot": example.get("include_in_few_shot", bool(query)),
+            "limitation": example.get("limitation", ""),
+            "supported_reformulation": example.get("supported_reformulation", ""),
             "query_form": query_form,
             "query_terms": terms,
             "projected_variables": projected,
@@ -98,9 +111,18 @@ def define_language(
     purpose: dict,
     ontology: rdflib.Graph,
 ) -> dict:
-    """Find OWL terms anchored in the request or the highest-ranked CQ query."""
+    """Resolve the best CQ profile to OWL terms and keep other CQ profiles out of scope."""
     request_tokens = _tokens(user_question)
-    primary_terms = set(purpose["cq_candidates"][0]["query_terms"]) if purpose["cq_candidates"] else set()
+    primary = purpose["cq_candidates"][0] if purpose["cq_candidates"] else None
+    primary_terms = set(primary["profile_terms"] or primary["query_terms"]) if primary else set()
+    # If retrieval found a CQ profile, its explicit ontology terms are the scope.
+    # Lexical OWL matches are a fallback only when no profile/query evidence exists.
+    use_request_fallback = not primary_terms
+    profiled_targets = set()
+    for local_name in re.findall(r"\bsft:([A-Za-z_][\w-]*)", primary.get("intent_profile", "") if primary else ""):
+        resource = rdflib.URIRef(f"{KG_NAMESPACE}{local_name}")
+        if (resource, RDF.type, OWL.Class) in ontology or (resource, RDF.type, RDFS.Class) in ontology:
+            profiled_targets.add(f"sft:{local_name}")
 
     resources = set()
     for rdf_type in (OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property):
@@ -112,21 +134,24 @@ def define_language(
             continue
         term = f"sft:{_local(resource)}"
         description = _describe_term(resource, ontology)
+        if description["kind"] in {"object_property", "datatype_property", "property"} and profiled_targets:
+            description["domain"] = [value for value in description["domain"] if value in profiled_targets]
         lexical_tokens = _tokens(_local(resource))
         for label in description["labels"]:
             lexical_tokens.update(_tokens(label))
-        is_class = description["kind"] == "class"
-        if term in primary_terms or (is_class and any(
-            term in candidate["query_terms"] for candidate in purpose["cq_candidates"]
-        )):
+        if term in primary_terms:
             source = "cq"
-        elif lexical_tokens.intersection(request_tokens):
+        elif use_request_fallback and lexical_tokens.intersection(request_tokens):
             source = "request"
         else:
             continue
         description["matched_from"] = source
         matched.append(description)
-    return {"matched_terms": matched}
+    return {
+        "matched_terms": matched,
+        "active_cq_ids": [primary["id"]] if primary and primary_terms else [],
+        "active_cq": primary["cq"] if primary and primary_terms else "",
+    }
 
 
 def define_knowledge(purpose: dict, language: dict) -> dict:
@@ -139,6 +164,8 @@ def define_knowledge(purpose: dict, language: dict) -> dict:
     used_terms = set(matched_by_name)
     projected_variables = set()
     for candidate in purpose["cq_candidates"]:
+        if language["active_cq_ids"] and candidate["id"] not in language["active_cq_ids"]:
+            continue
         terms = [term for term in candidate["query_terms"] if term in matched_by_name]
         if not terms:
             continue
@@ -152,18 +179,25 @@ def define_knowledge(purpose: dict, language: dict) -> dict:
         for term in required_terms
         if term["kind"] == "class"
     }
+    profiled_targets = set()
+    if purpose["cq_candidates"]:
+        profiled_targets = {
+            term for term in purpose["cq_candidates"][0]["profile_terms"]
+            if any(item["term"] == term and item["kind"] == "class" for item in required_terms)
+        }
     object_properties = []
     data_properties = []
     for term in required_terms:
         if term["kind"] == "object_property":
             object_properties.append(term["term"])
-            required_classes.update(value for value in term["domain"] if value.startswith("sft:"))
+            domains = {value for value in term["domain"] if value.startswith("sft:")}
+            required_classes.update(domains.intersection(profiled_targets) if profiled_targets else domains)
             required_classes.update(value for value in term["range"] if value.startswith("sft:"))
         elif term["kind"] == "datatype_property":
             data_properties.append(term["term"])
-            required_classes.update(value for value in term["domain"] if value.startswith("sft:"))
 
     return {
+        "active_cq": language.get("active_cq", ""),
         "required_terms": required_terms,
         "candidate_entities": sorted(required_classes),
         "candidate_relations": sorted(object_properties),
@@ -191,7 +225,15 @@ def define_entities(knowledge: dict, void_schema: dict) -> dict:
         if term["kind"] == "class" and name in void_classes:
             mapped.append({**term, "void_class": name})
         elif term["kind"] != "class" and name in void_properties:
-            mapped.append({**term, "void_property_mappings": void_properties[name]})
+            relevant_domains = set(knowledge["candidate_entities"])
+            mappings = [
+                mapping for mapping in void_properties[name]
+                if f"sft:{mapping['domain_class']}" in relevant_domains
+            ]
+            if mappings:
+                mapped.append({**term, "void_property_mappings": mappings})
+            else:
+                unsupported.append(term["term"])
         else:
             unsupported.append(term["term"])
 
@@ -229,9 +271,17 @@ def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entit
         for candidate in purpose["cq_candidates"]:
             lines.extend([
                 f"- **CQ {candidate['rank']}**: {_md_value(candidate['cq'])}",
+                f"  - Rilevanza BM25: `{candidate['retrieval_score']:.3f}`; termini corrispondenti: {_md_terms(candidate['retrieval_matches'])}",
+                f"  - Profilo d'intento: {_md_value(candidate['intent_profile']) if candidate['intent_profile'] else 'non annotato'}",
+                f"  - Termini del profilo: {_md_terms(candidate['profile_terms'])}",
+                f"  - Supporto: `{candidate['answerability'] or 'not_annotated'}`; stato query: `{candidate['query_status'] or 'not_annotated'}`; few-shot: `{candidate['include_in_few_shot']}`",
                 f"  - Forma query: `{candidate['query_form']}`; variabili restituite: {_md_terms(candidate['projected_variables'])}",
                 f"  - Termini della query CQ: {_md_terms(candidate['query_terms'])}",
             ])
+            if candidate["limitation"]:
+                lines.append(f"  - Limite: {_md_value(candidate['limitation'])}")
+            if candidate["supported_reformulation"]:
+                lines.append(f"  - Riformulazione supportata: {_md_value(candidate['supported_reformulation'])}")
     else:
         lines.append("- Nessuna CQ recuperata.")
 
@@ -251,6 +301,7 @@ def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entit
 
     lines.extend([
         "", "## Knowledge Definition",
+        f"- CQ di riferimento per lo scope: {_md_value(knowledge['active_cq']) if knowledge['active_cq'] else 'nessuna'}",
         f"- Entità candidate: {_md_terms(knowledge['candidate_entities'])}",
         f"- Relazioni candidate: {_md_terms(knowledge['candidate_relations'])}",
         f"- Attributi candidati: {_md_terms(knowledge['candidate_attributes'])}",

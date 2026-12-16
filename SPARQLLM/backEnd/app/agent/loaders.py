@@ -7,7 +7,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import EXAMPLES_PATH, VOID_PATH
 
-#Carica le competency question e le query SPARQL corrispondenti da kgsft_examples.ttl
+# Carica le CQ per retrieval e rende disponibili come few-shot solo le query ammesse.
 def load_examples(file_path: str = EXAMPLES_PATH) -> list[dict]:
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"File degli esempi non trovato in: {file_path}")
@@ -19,28 +19,55 @@ def load_examples(file_path: str = EXAMPLES_PATH) -> list[dict]:
     PREFIX rdfs: <http://www.w3.org/2000/01/rdf-schema#>
     PREFIX sh: <http://www.w3.org/ns/shacl#>
     PREFIX schema: <https://schema.org/>
+    PREFIX pipeline: <urn:sparqllm:metadata:>
 
-    SELECT ?comment ?select ?keywords WHERE {
-        ?cq a sh:SPARQLExecutable ;
-            rdfs:comment ?comment ;
-            sh:select ?select .
+    SELECT ?cq ?comment ?select ?keywords ?answerability ?queryStatus ?includeInFewShot ?limitation ?reformulation ?intentProfile WHERE {
+        ?cq rdfs:comment ?comment .
+        OPTIONAL {
+            ?cq a sh:SPARQLExecutable ;
+                sh:select ?select .
+        }
         OPTIONAL { ?cq schema:keywords ?keywords }
+        OPTIONAL { ?cq pipeline:answerability ?answerability }
+        OPTIONAL { ?cq pipeline:queryStatus ?queryStatus }
+        OPTIONAL { ?cq pipeline:includeInFewShot ?includeInFewShot }
+        OPTIONAL { ?cq pipeline:limitation ?limitation }
+        OPTIONAL { ?cq pipeline:supportedReformulation ?reformulation }
+        OPTIONAL { ?cq pipeline:intentProfile ?intentProfile }
     }
+    ORDER BY ?cq
     """
 
     results = []
     for row in g.query(query):
-        comment = str(row[0])
-        select_query = str(row[1])
-        keywords = str(row[2]) if row[2] else ""
+        cq_uri, comment_value, query_value, keywords_value = row[0], row[1], row[2], row[3]
+        answerability_value, query_status_value, include_value = row[4], row[5], row[6]
+        limitation_value, reformulation_value, intent_profile_value = row[7], row[8], row[9]
+        comment = str(comment_value)
+        stored_query = str(query_value) if query_value else ""
+        keywords = str(keywords_value) if keywords_value else ""
+        if include_value is None:
+            include_in_few_shot = bool(stored_query)
+        else:
+            include_in_few_shot = bool(include_value.toPython()) and bool(stored_query)
+
+        # A query excluded from examples must not leak into iTelos CQ analysis.
+        usable_query = stored_query if include_in_few_shot else ""
         
         # Pulisce i commenti per evitare note di avviso sul join
         clean_comment = comment.split("(NOTE:")[0].strip()
-        
+
         results.append({
+            "id": str(cq_uri),
             "question": clean_comment,
-            "query": select_query,
-            "keywords": keywords
+            "query": usable_query,
+            "keywords": keywords,
+            "answerability": str(answerability_value) if answerability_value else "",
+            "query_status": str(query_status_value) if query_status_value else "",
+            "include_in_few_shot": include_in_few_shot,
+            "limitation": str(limitation_value) if limitation_value else "",
+            "supported_reformulation": str(reformulation_value) if reformulation_value else "",
+            "intent_profile": str(intent_profile_value) if intent_profile_value else "",
         })
     return results
 

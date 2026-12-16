@@ -3,6 +3,7 @@
 @prefix schema: <https://schema.org/> .
 @prefix sh: <http://www.w3.org/ns/shacl#> .
 @prefix spex: <https://purl.expasy.org/sparql-examples/ontology#> .
+@prefix pipeline: <urn:sparqllm:metadata:> .
 
 #################################################################
 # SPARQL query examples for the KG-SFT endpoint
@@ -11,10 +12,11 @@
 # Format follows sib-swiss/sparql-examples, loadable via
 # sparql_llm.SparqlExamplesLoader.
 #
-# NOTE on CQ11 and CQ12: kept as originally validated, but the
-# subquery in each does not fully bind the outer variable it is
-# meant to constrain (see discussion) - flagged with rdfs:comment
-# so this is visible to anyone reading/reusing the examples.
+# pipeline:* annotations are a first-pass review of answerability and query suitability. 
+# They are descriptive until the backend loader is updated to enforce pipeline:includeInFewShot.
+# Status values: 
+# -answerability = supported/partial/unsupported/needs_review;
+# -queryStatus = aligned_candidate/misaligned_candidate/needs_review/needs_correction.
 #################################################################
 
 _:sparql_examples_prefixes
@@ -22,234 +24,282 @@ _:sparql_examples_prefixes
         [ sh:prefix "sft" ; sh:namespace "http://www.semanticweb.org/KG-SFT#" ] .
 
 ### CQ1
-
 ex:cq01
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Where are the main sports facilities located in Trentino?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?city ?address
-WHERE {
-   ?sport_facility a sft:sport_facility ;
- 	sft:has_city ?city ;
-  	sft:has_address ?address .
-}""" ;
-    schema:keywords "sport facility, location, city, address" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?city ?address
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
+            sft:has_city ?city ;
+            sft:has_address ?address .
+        }
+    """ ;
+    schema:keywords "sport facility, location, city, address, impianto sportivo, localizzazione, città, indirizzo" ;
+    pipeline:intentProfile "action=list; target=sft:sport_facility; relations=none; attributes=sft:has_name,sft:has_city,sft:has_address; filters=Trentino; answer=facility_location_list" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ2
-
 ex:cq02
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What sports can be practiced at each sports facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	(REPLACE(STR(?sport), "http://localhost:8080/source/Sport/","") AS ?sport_name)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_sport ?sport .
-}""" ;
-    schema:keywords "sport facility, sport, relation" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT
+            ?sf_name 
+            (REPLACE(STR(?sport), "http://localhost:8080/source/Sport/","") AS ?sport_name)
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name;
+            sft:has_sport ?sport .
+        }
+    """ ;
+    schema:keywords "sport facility, sport, relation, impianto sportivo, sport praticabili, discipline, attività sportive" ;
+    pipeline:intentProfile "action=list; target=sft:sport_facility; relations=sft:has_sport; attributes=sft:has_name; filters=none; answer=facility_sport_pairs" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ3
-
 ex:cq03
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What is the capacity (number of seats) of each sports facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?capacity
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_capacity ?capacity .
-}""" ;
-    schema:keywords "sport facility, capacity, seats" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?capacity
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name;
+            sft:has_capacity ?capacity .
+        }
+    """ ;
+    schema:keywords "sport facility, capacity, seats, impianto sportivo, capienza, capacità, posti" ;
+    pipeline:intentProfile "action=retrieve; target=sft:sport_facility; relations=none; attributes=sft:has_name,sft:has_capacity; filters=none; answer=facility_capacity" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ4
-
 ex:cq04
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports facilities are currently open, closed, or undergoing renovation?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?status
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_status ?status .
-}""" ;
-    schema:keywords "sport facility, status, open, closed, renovation" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?status
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name;
+            sft:has_status ?status .
+        }
+    """ ;
+    schema:keywords "sport facility, status, open, closed, renovation, impianto sportivo, stato, aperto, chiuso, ristrutturazione" ;
+    pipeline:intentProfile "action=list; target=sft:sport_facility; relations=none; attributes=sft:has_name,sft:has_status; filters=status_requested; answer=facility_status_list" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ5
-
 ex:cq05
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports facilities regularly host a specific team or association?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	(REPLACE(STR(?association), "http://localhost:8080/source/Association/","") AS ?team)
-WHERE {
-   ?association a sft:association ;
-     	sft:has_sport ?sport .
-
-   {
-    	SELECT ?sport (MIN(?sport_facility) AS ?sport_facility)
-    	WHERE {
-      	   ?sport_facility a sft:sport_facility ;
-         	sft:has_sport ?sport .
-    	}
-    	GROUP BY ?sport
-   }
-}""" ;
-    schema:keywords "sport facility, association, team, sport" ;
+    sh:select """
+    PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+    SELECT
+        (REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
+        (REPLACE(STR(?association), "http://localhost:8080/source/Association/","") AS ?team)
+    WHERE {
+    ?association a sft:association ;
+            sft:has_sport ?sport .
+        {
+                SELECT ?sport (MIN(?sport_facility) AS ?sport_facility)
+                WHERE {
+                ?sport_facility a sft:sport_facility ;
+                    sft:has_sport ?sport .
+                }
+                GROUP BY ?sport
+        }
+    }
+    """ ;
+    schema:keywords "sport facility, association, team, sport, impianto sportivo, associazione, squadra, società sportiva" ;
+    pipeline:intentProfile "action=relate; target=sft:sport_facility,sft:association; relations=sft:has_sport (shared sport only; does not prove facility use); attributes=none; filters=association; answer=unsupported_as_asked" ;
+    pipeline:answerability "unsupported" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La query associa un impianto a un'associazione solo perché praticano lo stesso sport; non dimostra che l'associazione utilizzi quell'impianto." ;
+    pipeline:supportedReformulation "Quali impianti offrono gli sport praticati da questa associazione?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ6
-
 ex:cq06
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports facilities require reservations?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_service ?service .
-
-   FILTER (?service IN (
-  	<http://localhost:8080/source/Service/3>,
-  	<http://localhost:8080/source/Service/4>,
-  	<http://localhost:8080/source/Service/5>
-   ))
-}""" ;
-    schema:keywords "sport facility, service, reservation, filter" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT
+        ?sport_facility
+            ?sf_name
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
+            sft:has_service ?service .
+        
+            ?service a sft:service;
+            sft:has_name ?name
+            FILTER(CONTAINS(LCASE(STR(?name)), "prenotazione"))
+        }
+    """ ;
+    schema:keywords "sport facility, service, reservation, filter, impianto sportivo, servizio, prenotazione, richiede prenotazione" ;
+    pipeline:intentProfile "action=filter; target=sft:sport_facility; relations=sft:has_service; attributes=sft:has_name; filters=service name contains prenotazione; answer=facilities_requiring_reservation" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ7
-
 ex:cq07
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports facilities are accessible to people with disabilities?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_accessibility "yes" .
-}""" ;
-    schema:keywords "sport facility, accessibility, disability" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT
+            ?sf_name
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
+            sft:has_accessibility "yes" .
+        }
+    """ ;
+    schema:keywords "sport facility, accessibility, disability, impianto sportivo, accessibilità, accessibile, disabilità, barriere architettoniche" ;
+    pipeline:intentProfile "action=filter; target=sft:sport_facility; relations=none; attributes=sft:has_name,sft:has_accessibility; filters=accessibility=yes (value needs validation); answer=accessible_facility_list" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
+    pipeline:limitation "Verificare che il valore usato nel grafo per accessibile sia effettivamente yes." ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ8
-
 ex:cq08
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What additional services does a sports facility offer?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?name
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+                sft:has_name ?sf_name ;
+                sft:has_service ?service .
 
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?name
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-    	sft:has_service ?service .
-
-   ?service a sft:service ;
-   	sft:has_name ?name .
-}""" ;
-    schema:keywords "sport facility, service, additional service" ;
+        ?service a sft:service ;
+            sft:has_name ?name .
+        }
+    """ ;
+    schema:keywords "sport facility, service, additional service, impianto sportivo, servizio, servizi aggiuntivi, servizi offerti" ;
+    pipeline:intentProfile "action=list; target=sft:sport_facility; relations=sft:has_service; attributes=sft:has_name (facility and service); filters=none; answer=facility_service_pairs" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ9
-
 ex:cq09
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which public transport options are available to reach a specific sports facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?code
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+                sft:has_name ?sf_name ;
+                sft:has_meanOfTransport ?mean_of_transport .
+            FILTER(CONTAINS(LCASE(STR(?sf_name)), "<sport_facility_name>"))
 
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?code
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-    	sft:has_meanOfTransport ?mean_of_transport .
-
-   ?mean_of_transport  a sft:mean_of_transport ;
-   	sft:has_code ?code .
-}""" ;
-    schema:keywords "sport facility, transport, mean of transport, code" ;
+        ?mean_of_transport  a sft:mean_of_transport ;
+            sft:has_code ?code .
+        }
+    """ ;
+    schema:keywords "sport facility, transport, mean of transport, code, impianto sportivo, trasporto pubblico, mezzi di trasporto, raggiungere, codice" ;
+    pipeline:intentProfile "action=list; target=sft:sport_facility; relations=sft:has_meanOfTransport; attributes=sft:has_name,sft:has_code; filters=facility name placeholder in example; answer=facility_transport_codes" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ10
-
 ex:cq10
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What is the closest public transport stop to a sports facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	(REPLACE(STR(?stop), "http://localhost:8080/source/Stop/","") AS ?stop_id)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_stop ?stop .
-}""" ;
-    schema:keywords "sport facility, stop, transport, proximity" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT 
+            ?sf_name
+            (REPLACE(STR(?stop), "http://localhost:8080/source/Stop/","") AS ?stop_id)
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
+            sft:has_stop ?stop .
+        }
+    """ ;
+    schema:keywords "sport facility, stop, transport, proximity, impianto sportivo, fermata, trasporto pubblico, fermata più vicina, vicinanza" ;
+    pipeline:intentProfile "action=find_closest; target=sft:sport_facility,sft:stop; relations=sft:has_stop; attributes=stop URI identifier; filters=none; answer=stop_linked_to_facility; limitation=no distance ordering" ;
+    pipeline:answerability "partial" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ11
-# NOTE: the subquery groups ?route by ?mean_of_transport but does not
-# explicitly join that ?route back to the outer ?mean_of_transport /
-
+# Il collegamento tramite mezzo di trasporto non prova che i percorsi selezionati conducano allo specifico impianto.
 ex:cq11
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What is the average travel time by public transport to a facility?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-                PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
-
-    SELECT
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        PREFIX xsd: <http://www.w3.org/2001/XMLSchema#>
+        SELECT
         (REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/", "") AS ?id)
+        ?sf_name
         (AVG(xsd:decimal(?time)) AS ?avg_time)
-    WHERE {
-        ?sport_facility a sft:sport_facility ;
+        WHERE {
+            ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
             sft:has_meanOfTransport ?mean_of_transport .
 
-        ?route a sft:route ;
+            ?route a sft:route ;
             sft:has_meanOfTransport ?mean_of_transport ;
             sft:has_time ?time .
-    }
-    GROUP BY ?sport_facility""" ;
-    schema:keywords "sport facility, route, travel time, transport, average" ;
+        }
+        GROUP BY ?sport_facility ?sf_name
+    """ ;
+    schema:keywords "sport facility, route, travel time, transport, average, impianto sportivo, percorso, tempo di viaggio, durata, tempo medio, trasporto pubblico" ;
+    pipeline:intentProfile "action=aggregate_average; target=sft:sport_facility,sft:route; relations=sft:has_meanOfTransport (shared transport; route not proven to reach facility); attributes=sft:has_time; filters=none; answer=average_route_time; limitation=partial relation" ;
+    pipeline:answerability "partial" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La query calcola la media dei tempi dei percorsi che condividono un mezzo di trasporto associato all'impianto; non dimostra che quei percorsi conducano all'impianto." ;
+    pipeline:supportedReformulation "Qual è il tempo medio dei percorsi che usano i mezzi di trasporto disponibili presso questo impianto?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ12
-# transport" and "bike-line paths" is not actually enforced - kept as
-# validated, but likely returns a cartesian product. Double-check.
+# La catena impianto-mezzo-percorso-path collega gli elementi tramite il mezzo
+# condiviso, ma non dimostra che il path ciclabile raggiunga lo specifico impianto.
 
 ex:cq12
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
@@ -271,11 +321,16 @@ WHERE {
      	sft:has_route ?route ;
      	sft:has_type "bike line" .
 }""" ;
-    schema:keywords "sport facility, path, bike line, route" ;
+    schema:keywords "sport facility, path, bike line, route, impianto sportivo, percorso, pista ciclabile, bicicletta, collegamento" ;
+    pipeline:intentProfile "action=check_connection; target=sft:sport_facility,sft:path; relations=facility-to-transport-to-route-to-path; attributes=sft:has_type; filters=path type bike line; answer=unsupported_connection_claim; limitation=chain does not prove path connects facility to city" ;
+    pipeline:answerability "partial" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La relazione indiretta tramite mezzo di trasporto non prova che il percorso ciclabile connetta la struttura alla città." ;
+    pipeline:supportedReformulation "Quali percorsi ciclabili sono associati a percorsi che usano mezzi di trasporto disponibili presso un impianto?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ13
-
 ex:cq13
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports facilities are located near a specific urban area?"@en ;
@@ -289,7 +344,13 @@ WHERE {
    ?sport_facility a sft:sport_facility ;
   	sft:has_address ?address .
 }""" ;
-    schema:keywords "sport facility, urban area, address" ;
+    schema:keywords "sport facility, urban area, address, impianto sportivo, area urbana, zona, indirizzo, vicino" ;
+    pipeline:intentProfile "action=find_near; target=sft:sport_facility; relations=none; attributes=sft:has_address; filters=urban area and proximity requested but absent; answer=unsupported_as_asked" ;
+    pipeline:answerability "unsupported" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La query restituisce gli indirizzi degli impianti senza filtrare per area urbana né calcolare la vicinanza." ;
+    pipeline:supportedReformulation "Quali impianti sportivi hanno un indirizzo registrato?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ14
@@ -298,38 +359,51 @@ ex:cq14
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "How can I travel from my town to a ski resort using public transportation?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT
+            (REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
+            ?code
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_sport <http://localhost:8080/source/Sport/sci> ;
+            sft:has_meanOfTransport ?mean_of_transport .
 
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?code
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_sport <http://localhost:8080/source/Sport/sci> ;
-	sft:has_meanOfTransport ?mean_of_transport .
-
-   ?mean_of_transport  a sft:mean_of_transport ;
-   	sft:has_code ?code .
-}""" ;
-    schema:keywords "sport facility, ski, sci, transport, code" ;
+        ?mean_of_transport  a sft:mean_of_transport ;
+            sft:has_code ?code .
+        }
+    """ ;
+    schema:keywords "sport facility, ski, sci, transport, code, impianto sportivo, stazione sciistica, trasporto pubblico, mezzo di trasporto, codice, città di partenza" ;
+    pipeline:intentProfile "action=plan_route; target=sft:sport_facility,sft:mean_of_transport; relations=sft:has_sport,sft:has_meanOfTransport; attributes=sft:has_code; filters=sport sci; answer=partial_transport_codes; limitation=departure town and route absent" ;
+    pipeline:answerability "partial" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La query seleziona impianti che offrono sci e i relativi codici di trasporto, ma non usa la città di partenza richiesta." ;
+    pipeline:supportedReformulation "Quali codici di trasporto sono associati agli impianti che offrono sci?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ15
-
 ex:cq15
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Which sports venues are accessible by bike or on foot?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?path), "http://localhost:8080/source/Path/","") AS ?id)
-	?description
-WHERE {
-   ?path sft:has_type "a raso" ;
-   	sft:has_description ?description .
-}""" ;
-    schema:keywords "path, bike, foot, description, type" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT
+            (REPLACE(STR(?path), "http://localhost:8080/source/Path/","") AS ?id)
+            ?description
+        WHERE {
+        ?path sft:has_type "a raso" ;
+            sft:has_description ?description .
+        }
+    """ ;
+    schema:keywords "path, bike, foot, description, type, percorso, bicicletta, a piedi, a raso, descrizione, accessibilità" ;
+    pipeline:intentProfile "action=find_accessible_path; target=sft:path,sft:sport_facility; relations=facility-to-path absent; attributes=sft:has_type,sft:has_description; filters=path type a raso; answer=partial_paths_without_facility_link" ;
+    pipeline:answerability "partial" ;
+    pipeline:queryStatus "misaligned_candidate" ;
+    pipeline:includeInFewShot false ;
+    pipeline:limitation "La query restituisce percorsi di tipo a raso, ma non li collega a impianti sportivi e non interroga esplicitamente l'accessibilità in bici o a piedi." ;
+    pipeline:supportedReformulation "Quali percorsi sono classificati come a raso e quali descrizioni hanno?" ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ16
@@ -338,31 +412,37 @@ ex:cq16
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "Are there any sports facilities that are difficult to access due to limited transportation?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_walkby 0 .
-}""" ;
-    schema:keywords "sport facility, walkby, transport, accessibility" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        ASK WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_walk_by "0" .
+        }
+    """ ;
+    schema:keywords "sport facility, walkby, walk by, transport, accessibility, impianto sportivo, accessibilità, accesso difficile, trasporto limitato" ;
+    pipeline:intentProfile "action=boolean_check; target=sft:sport_facility; relations=none; attributes=sft:has_walk_by; filters=walk_by=0; answer=whether_any_facility_is_hard_to_access" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .
 
 ### CQ17
-
 ex:cq17
     a sh:SPARQLExecutable, sh:SPARQLSelectExecutable ;
     rdfs:comment "What are the opening and closing times of sports facilities?"@en ;
     sh:prefixes _:sparql_examples_prefixes ;
-    sh:select """PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
-
-SELECT
-	(REPLACE(STR(?sport_facility), "http://localhost:8080/source/SportFacility/","") AS ?id)
-	?timetable
-WHERE {
-   ?sport_facility a sft:sport_facility ;
-  	sft:has_timetable ?timetable .
-}""" ;
-    schema:keywords "sport facility, timetable, opening hours" ;
+    sh:select """
+        PREFIX sft: <http://www.semanticweb.org/KG-SFT#>
+        SELECT ?sf_name ?timetable
+        WHERE {
+        ?sport_facility a sft:sport_facility ;
+            sft:has_name ?sf_name ;
+            sft:has_timetable ?timetable .
+    }
+    """ ;
+    schema:keywords "sport facility, timetable, opening hours, impianto sportivo, orari, orario di apertura, orario di chiusura" ;
+    pipeline:intentProfile "action=retrieve; target=sft:sport_facility; relations=none; attributes=sft:has_name,sft:has_timetable; filters=none; answer=facility_timetable" ;
+    pipeline:answerability "supported" ;
+    pipeline:queryStatus "aligned_candidate" ;
+    pipeline:includeInFewShot true ;
     schema:target <http://localhost:7200/repositories/KG-SFT> .

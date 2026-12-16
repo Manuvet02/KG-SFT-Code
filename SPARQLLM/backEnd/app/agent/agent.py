@@ -60,10 +60,14 @@ class SparqLLMAgent:
         #Recupero esempi few-shot
         relevant_examples = self.retriever.retrieve(user_question, k=3)
         few_shot_str = ""
-        for i, ex in enumerate(relevant_examples, 1):
+        eligible_examples = [
+            ex for ex in relevant_examples
+            if ex.get("query") and ex.get("include_in_few_shot", True)
+        ]
+        for i, ex in enumerate(eligible_examples, 1):
             few_shot_str += f"Esempio {i}:\nDomanda: {ex['question']}\nQuery:\n```sparql\n{ex['query']}\n```\n\n"
 
-        # Contesto iTelos preparato localmente: nessuna chiamata LLM aggiuntiva.
+        # Contesto iTelos
         itelos_context = build_itelos_context(user_question, relevant_examples, self.void_schema)
         # 2. Prepara il prompt di generazione
         system_prompt = (
@@ -79,8 +83,14 @@ class SparqLLMAgent:
             "3. Knowledge Definition: usa domain e range per stabilire le informazioni necessarie.\n"
             "4. Entity Definition: mappa solo su classi e proprietà presenti nello schema VoID.\n"
             "Usa i risultati precomputati nelle sezioni Markdown iTelos come contesto per la query.\n"
+            "La voce 'CQ di riferimento per lo scope' e il suo profilo d'intento delimitano le classi e proprietà pertinenti. "
+            "Le altre CQ recuperate sono solo riferimenti secondari: non combinarne i pattern o le proprietà se non servono alla richiesta.\n"
             "Genera pattern solo con classi e proprietà elencate in 'Mapping VoID ammessi'; "
             "non usare proprietà VoID che non compaiono in quella lista.\n"
+            "Rispetta answerability, queryStatus, limitation e supportedReformulation indicati per le CQ. "
+            "Una CQ parziale o non supportata non giustifica una risposta più forte: non sostituire "
+            "silenziosamente la richiesta con una riformulazione. Se manca un mapping o un collegamento "
+            "necessario per l'intento originale, restituisci una query vuota commentata.\n"
             "Se un elemento essenziale non è mappabile, restituisci una query vuota commentata. "
             "Non mostrare l'analisi: l'output deve contenere solo la query SPARQL.\n\n"
 
