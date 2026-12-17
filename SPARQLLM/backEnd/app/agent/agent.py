@@ -4,7 +4,6 @@ import os
 import logging
 import rdflib
 
-# Configura i path di importazione
 agent_dir = os.path.dirname(os.path.abspath(__file__))
 app_dir = os.path.dirname(agent_dir)
 backend_dir = os.path.dirname(app_dir)
@@ -31,14 +30,14 @@ from langchain_core.prompts import ChatPromptTemplate
 
 logger = logging.getLogger(__name__)
 
-#Estrae la query SPARQL pulita rimuovendo eventuali blocchi markdown sparql
+#Extracts the clean SPARQL query by removing any markdown sparql blocks
 def extract_sparql_query(text: str) -> str:
     match = re.search(r"```(?:sparql)?(.*?)```", text, re.DOTALL | re.IGNORECASE)
     if match:
         return match.group(1).strip()
     return text.strip()
 
-#Valida sintatticamente una query SPARQL in locale usando rdflib
+#Validates the syntax of a SPARQL query locally using rdflib
 def validate_sparql_syntax(query: str) -> tuple[bool, str | None]:
     try:
         rdflib.plugins.sparql.parser.parseQuery(query)
@@ -54,10 +53,10 @@ class SparqLLMAgent:
         self.schema_context = get_schema_context()
         self.void_schema = load_void_schema()
 
-    #Genera una query SPARQL per la domanda, con loop di validazione e correzione
+    #Generates a SPARQL query for the question, with validation and correction loop
     def generate_query(self, user_question: str, max_retries: int = 10) -> str:
 
-        #Recupero esempi few-shot
+        #Retrieve relevant examples few-shot
         relevant_examples = self.retriever.retrieve(user_question, k=3)
         few_shot_str = ""
         eligible_examples = [
@@ -67,9 +66,10 @@ class SparqLLMAgent:
         for i, ex in enumerate(eligible_examples, 1):
             few_shot_str += f"Esempio {i}:\nDomanda: {ex['question']}\nQuery:\n```sparql\n{ex['query']}\n```\n\n"
 
-        # Contesto iTelos
+        #Itelos context
         itelos_context = build_itelos_context(user_question, relevant_examples, self.void_schema)
-        # 2. Prepara il prompt di generazione
+
+        #Prepares the generation prompt with system and user messages
         system_prompt = (
             "Sei un assistente specializzato nella scrittura di query SPARQL per il Knowledge Graph "
             "KG-SFT (impianti sportivi e trasporti in Trentino).\n"
@@ -83,7 +83,7 @@ class SparqLLMAgent:
             "3. Knowledge Definition: usa domain e range per stabilire le informazioni necessarie.\n"
             "4. Entity Definition: mappa solo su classi e proprietà presenti nello schema VoID.\n"
             "Usa i risultati precomputati nelle sezioni Markdown iTelos come contesto per la query.\n"
-            "La voce 'CQ di riferimento per lo scope' e il suo profilo d'intento delimitano le classi e proprietà pertinenti. "
+            "Le voci 'CQ di riferimento nello scope' e i relativi profili d'intento delimitano le classi e proprietà pertinenti. "
             "Le altre CQ recuperate sono solo riferimenti secondari: non combinarne i pattern o le proprietà se non servono alla richiesta.\n"
             "Genera pattern solo con classi e proprietà elencate in 'Mapping VoID ammessi'; "
             "non usare proprietà VoID che non compaiono in quella lista.\n"
@@ -137,7 +137,7 @@ class SparqLLMAgent:
 
         chain = prompt | self.llm
         
-        # Chiamata
+        # Call the LLM to generate the SPARQL query
         response = chain.invoke({
             "schema_context": self.schema_context,
             "few_shot_examples": few_shot_str,
@@ -148,7 +148,7 @@ class SparqLLMAgent:
         raw_output = response.content
         sparql_query = extract_sparql_query(raw_output)
 
-        #Validazione e Correzione
+        #Validation and Correction Loop
         retries = 0
         is_valid, error_msg = validate_sparql_syntax(sparql_query)
         
@@ -186,10 +186,10 @@ class SparqLLMAgent:
         if not is_valid:
             logger.error(f"Impossibile generare una query SPARQL valida dopo {max_retries} tentativi.")
         
-        # Ritorna comunque la query per ispezione
+        # Returns the SPARQL query for inspection even if invalid
         return sparql_query
 
-    #Esegue la query SPARQL generata su GraphDB (se online) e riassume il risultato
+    #Execute the generated SPARQL query on GraphDB (if online) and summarize the result
     def execute_and_summarize(self, user_question: str, sparql_query: str) -> dict:
         result_dict = {
             "question": user_question,
@@ -199,12 +199,12 @@ class SparqLLMAgent:
             "status": "success"
         }
 
-        # Tenta l'esecuzione su GraphDB
+        # Try to execute the query on GraphDB
         try:
             raw_results = self.db_client.execute_query(sparql_query)
             result_dict["raw_results"] = raw_results
         except Exception as e:
-            # Se GraphDB è offline o la query fallisce
+            # If GraphDB is offline or the query fails
             logger.error(f"Errore durante l'esecuzione della query su GraphDB: {e}")
             result_dict["status"] = "error"
             result_dict["error_message"] = str(e)
@@ -214,21 +214,21 @@ class SparqLLMAgent:
             )
             return result_dict
 
-        # Se l'esecuzione ha successo, riassume i risultati
+        # If the execution is successful, summarize the results
         try:
-            # Estrae i binding per renderli più leggibili nel prompt di sintesi
+            # Extracts the bindings to make them more readable in the summary prompt
             bindings = raw_results.get("results", {}).get("bindings", [])
             if not bindings:
                 result_dict["summary"] = "Non ho trovato risultati nel Knowledge Graph per questa domanda."
                 return result_dict
 
-            # Formatta i dati grezzi per l'LLM
+            # Format the raw data for the LLM
             formatted_data = []
             for b in bindings:
                 row = {k: v["value"] for k, v in b.items()}
                 formatted_data.append(row)
 
-            # Genera il riassunto
+            # Generates a summary of the results
             summary_system = "Sei un assistente amichevole che presenta i risultati di un Knowledge Graph in modo chiaro e leggibile in italiano."
             summary_user = (
                 "Domanda dell'utente: {question}\n\n"
@@ -253,7 +253,7 @@ class SparqLLMAgent:
 
         return result_dict
 
-    #Esegue l'intero flusso: generazione -> esecuzione -> sintesi
+    # Executes the full flow: generation -> execution -> summarization
     def ask(self, user_question: str) -> dict:
         query = self.generate_query(user_question)
         return self.execute_and_summarize(user_question, query)

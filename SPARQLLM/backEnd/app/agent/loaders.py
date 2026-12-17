@@ -2,12 +2,11 @@ import os
 import sys
 import rdflib
 
-# Configura i path di importazione
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from config import EXAMPLES_PATH, VOID_PATH
 
-# Carica le CQ per retrieval e rende disponibili come few-shot solo le query ammesse.
+# Load the CQs for retrieval and make only the allowed queries available as few-shot.
 def load_examples(file_path: str = EXAMPLES_PATH) -> list[dict]:
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"File degli esempi non trovato in: {file_path}")
@@ -54,7 +53,7 @@ def load_examples(file_path: str = EXAMPLES_PATH) -> list[dict]:
         # A query excluded from examples must not leak into iTelos CQ analysis.
         usable_query = stored_query if include_in_few_shot else ""
         
-        # Pulisce i commenti per evitare note di avviso sul join
+        # Clean the comments to avoid warning notes on the join
         clean_comment = comment.split("(NOTE:")[0].strip()
 
         results.append({
@@ -71,7 +70,7 @@ def load_examples(file_path: str = EXAMPLES_PATH) -> list[dict]:
         })
     return results
 
-#Carica la struttura dell'ontologia definita nel VoID kgsft_void.ttl
+#Loads the classes, their properties and the range of each property
 def load_void_schema(file_path: str = VOID_PATH) -> dict:
     if not os.path.exists(file_path):
         raise FileNotFoundError(f"File VoID non trovato in: {file_path}")
@@ -100,7 +99,7 @@ def load_void_schema(file_path: str = VOID_PATH) -> dict:
             "properties": {}
         }
 
-    #Recupera le proprietà associate a ciascuna classe e i loro range/datatypes
+    #Returns a dictionary of classes with their properties and ranges
     def short(uri: str) -> str:
         return uri.split("#")[-1] if "#" in uri else uri.split("/")[-1]
     
@@ -141,7 +140,7 @@ def load_void_schema(file_path: str = VOID_PATH) -> dict:
 
     return classes
 
-#Ritorna una rappresentazione leggibile dello schema del grafo da inserire nel prompt
+#Returns a human-readable representation of the graph schema to be included in the prompt
 def get_schema_context(file_path: str = VOID_PATH) -> str:
     schema_data = load_void_schema(file_path)
     
@@ -161,6 +160,7 @@ def get_schema_context(file_path: str = VOID_PATH) -> str:
     lines.append("  - Service: <http://localhost:8080/source/Service/3>")
     lines.append("  - SportFacility: <http://localhost:8080/source/SportFacility/101>")
     lines.append("  - Association: <http://localhost:8080/source/Association/15>")
+    lines.append("  - Service: <http://localhost:8080/source/Service/3>")
     lines.append("DO NOT search for rdfs:label on entities that store their identifier directly in the URI (e.g. Sport, Association).")
     lines.append("To filter by an entity URI name, use exact URI match or STRENDS/LCASE checks on STR(?var):")
     lines.append("  * Exact URI match: ?sport_facility sft:has_sport <http://localhost:8080/source/Sport/tennis>")

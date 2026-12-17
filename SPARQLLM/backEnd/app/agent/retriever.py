@@ -17,7 +17,8 @@ STOPWORDS = {
     "uno", "i", "the", "a", "an", "and", "are", "at", "by", "for", "from",
     "how", "is", "of", "on", "or", "the", "to", "what", "which", "who", "with",
     "does", "do", "can", "currently", "specific", "each", "any", "there",
-    "facility", "facilities", "venue", "venues", "sft", "pipeline", "intent",
+    "facility", "facilities", "venue", "venues", "sport", "sports", "sportivo",
+    "sportivi", "sportiva", "sportive", "impianto", "impianti", "has", "sft", "pipeline", "intent",
     "action", "target", "relation", "relations", "attribute", "attributes", "filter",
     "filters", "answer", "shape", "response", "required", "none", "supported",
 }
@@ -119,7 +120,7 @@ class ExampleRetriever:
         self.bm25 = BM25Okapi(self.corpus) if self.corpus and any(self.corpus) else None
 
     def scores(self, query: str) -> list[dict]:
-        """Return ranked matches with BM25 score and the shared normalized terms."""
+        #Return ranked matches with BM25 score and the shared normalized terms
         query_tokens = tokenize(query, expand_synonyms=True)
         if self.bm25 is None or not query_tokens:
             return []
@@ -127,6 +128,10 @@ class ExampleRetriever:
         raw_scores = self.bm25.get_scores(query_tokens)
         ranked = []
         query_terms = set(query_tokens)
+        document_frequency = {
+            term: sum(term in document for document in self.document_tokens)
+            for term in query_terms
+        }
         for index, raw_score in enumerate(raw_scores):
             matched_terms = sorted(query_terms.intersection(self.document_tokens[index]))
             # Do not fill the top-K with unrelated entries when BM25 has no lexical evidence.
@@ -135,6 +140,10 @@ class ExampleRetriever:
             result = dict(self.examples[index])
             result["retrieval_score"] = float(raw_score)
             result["retrieval_matches"] = matched_terms
+            result["retrieval_specific_matches"] = [
+                term for term in matched_terms
+                if document_frequency[term] <= max(2, len(self.document_tokens) // 2)
+            ]
             ranked.append(result)
 
         return sorted(

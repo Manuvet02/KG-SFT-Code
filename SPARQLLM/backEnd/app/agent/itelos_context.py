@@ -1,4 +1,4 @@
-"""Deterministic iTelos context preparation from CQ, OWL and VoID data."""
+# Deterministic iTelos context preparation from CQ, OWL and VoID data.
 
 import os
 import re
@@ -48,6 +48,35 @@ def _query_terms(query: str) -> list[str]:
     return sorted({f"sft:{term}" for term in SFT_TERM.findall(query)})
 
 
+def _select_scope_candidates(candidates: list[dict], max_candidates: int = 3) -> list[dict]:
+    #Add CQ profiles only when they contribute distinct lexical evidence and terms
+    if not candidates:
+        return []
+
+    selected = [candidates[0]]
+    covered_profile_terms = set(candidates[0]["profile_terms"] or candidates[0]["query_terms"])
+    covered_evidence = set(candidates[0].get("retrieval_specific_matches", []))
+
+    for candidate in candidates[1:]:
+        if len(selected) >= max_candidates:
+            break
+        evidence = set(candidate.get("retrieval_specific_matches", []))
+        new_evidence = evidence - covered_evidence
+        profile_terms = set(candidate["profile_terms"] or candidate["query_terms"])
+        new_properties = {
+            term for term in profile_terms - covered_profile_terms
+            if term.rsplit(":", 1)[-1].startswith("has_")
+        }
+        # A second CQ must have a distinct, query-specific match and contribute a property that is absent from the scope already selected.
+        if not new_evidence or not new_properties:
+            continue
+        selected.append(candidate)
+        covered_profile_terms.update(profile_terms)
+        covered_evidence.update(evidence)
+
+    return selected
+
+
 def _term_kind(resource, graph: rdflib.Graph) -> str:
     if (resource, RDF.type, OWL.Class) in graph or (resource, RDF.type, RDFS.Class) in graph:
         return "class"
@@ -69,7 +98,7 @@ def _describe_term(resource, graph: rdflib.Graph) -> dict:
 
 
 def define_purpose(user_question: str, examples: list[dict]) -> dict:
-    """Represent the request's purpose through the retrieved CQ evidence."""
+    #Represent the request's purpose through the retrieved CQ evidence
     candidates = []
     for index, example in enumerate(examples, 1):
         query = example.get("query", "")
@@ -94,6 +123,7 @@ def define_purpose(user_question: str, examples: list[dict]) -> dict:
             "profile_terms": profile_terms,
             "retrieval_score": example.get("retrieval_score", 0.0),
             "retrieval_matches": example.get("retrieval_matches", []),
+            "retrieval_specific_matches": example.get("retrieval_specific_matches", []),
             "answerability": example.get("answerability", ""),
             "query_status": example.get("query_status", ""),
             "include_in_few_shot": example.get("include_in_few_shot", bool(query)),
@@ -103,7 +133,12 @@ def define_purpose(user_question: str, examples: list[dict]) -> dict:
             "query_terms": terms,
             "projected_variables": projected,
         })
-    return {"request": user_question, "cq_candidates": candidates}
+    active_candidates = _select_scope_candidates(candidates)
+    return {
+        "request": user_question,
+        "cq_candidates": candidates,
+        "active_cq_candidates": active_candidates,
+    }
 
 
 def define_language(
@@ -111,18 +146,22 @@ def define_language(
     purpose: dict,
     ontology: rdflib.Graph,
 ) -> dict:
-    """Resolve the best CQ profile to OWL terms and keep other CQ profiles out of scope."""
+    #Resolve the best CQ profile to OWL terms and keep other CQ profiles out of scope."""
     request_tokens = _tokens(user_question)
-    primary = purpose["cq_candidates"][0] if purpose["cq_candidates"] else None
-    primary_terms = set(primary["profile_terms"] or primary["query_terms"]) if primary else set()
+    active_candidates = purpose["active_cq_candidates"]
+    primary = active_candidates[0] if active_candidates else None
+    primary_terms = set().union(*(
+        set(candidate["profile_terms"] or candidate["query_terms"])
+        for candidate in active_candidates
+    )) if active_candidates else set()
     # If retrieval found a CQ profile, its explicit ontology terms are the scope.
-    # Lexical OWL matches are a fallback only when no profile/query evidence exists.
     use_request_fallback = not primary_terms
     profiled_targets = set()
-    for local_name in re.findall(r"\bsft:([A-Za-z_][\w-]*)", primary.get("intent_profile", "") if primary else ""):
-        resource = rdflib.URIRef(f"{KG_NAMESPACE}{local_name}")
-        if (resource, RDF.type, OWL.Class) in ontology or (resource, RDF.type, RDFS.Class) in ontology:
-            profiled_targets.add(f"sft:{local_name}")
+    for candidate in active_candidates:
+        for local_name in re.findall(r"\bsft:([A-Za-z_][\w-]*)", candidate.get("intent_profile", "")):
+            resource = rdflib.URIRef(f"{KG_NAMESPACE}{local_name}")
+            if (resource, RDF.type, OWL.Class) in ontology or (resource, RDF.type, RDFS.Class) in ontology:
+                profiled_targets.add(f"sft:{local_name}")
 
     resources = set()
     for rdf_type in (OWL.Class, RDFS.Class, OWL.ObjectProperty, OWL.DatatypeProperty, RDF.Property):
@@ -149,13 +188,13 @@ def define_language(
         matched.append(description)
     return {
         "matched_terms": matched,
-        "active_cq_ids": [primary["id"]] if primary and primary_terms else [],
-        "active_cq": primary["cq"] if primary and primary_terms else "",
+        "active_cq_ids": [candidate["id"] for candidate in active_candidates] if primary_terms else [],
+        "active_cq": "; ".join(candidate["cq"] for candidate in active_candidates) if primary_terms else "",
     }
 
 
 def define_knowledge(purpose: dict, language: dict) -> dict:
-    """Describe information needs and ontology relations evidenced by the CQs."""
+    #Describe information needs and ontology relations evidenced by the CQs.
     matched_by_name = {
         term["term"]: term
         for term in language["matched_terms"]
@@ -180,9 +219,11 @@ def define_knowledge(purpose: dict, language: dict) -> dict:
         if term["kind"] == "class"
     }
     profiled_targets = set()
-    if purpose["cq_candidates"]:
+    if purpose["active_cq_candidates"]:
         profiled_targets = {
-            term for term in purpose["cq_candidates"][0]["profile_terms"]
+            term
+            for candidate in purpose["active_cq_candidates"]
+            for term in candidate["profile_terms"]
             if any(item["term"] == term and item["kind"] == "class" for item in required_terms)
         }
     object_properties = []
@@ -208,7 +249,7 @@ def define_knowledge(purpose: dict, language: dict) -> dict:
 
 
 def define_entities(knowledge: dict, void_schema: dict) -> dict:
-    """Resolve OWL concepts to the classes and properties exposed by VoID."""
+    #Resolve OWL concepts to the classes and properties exposed by VoID.
     void_classes = {info["name"]: info for info in void_schema.values()}
     void_properties = {}
     for class_info in void_schema.values():
@@ -256,7 +297,7 @@ def define_entities(knowledge: dict, void_schema: dict) -> dict:
 
 
 def _md_value(value: str) -> str:
-    """Keep user or CQ text on one Markdown line and escape table/list separators."""
+    #Keep user or CQ text on one Markdown line and escape table/list separators
     return " ".join(str(value).replace("|", "\\|").split())
 
 
@@ -265,15 +306,17 @@ def _md_terms(values: list[str]) -> str:
 
 
 def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entities: dict) -> str:
-    """Render the four precomputed iTelos stages as compact prompt-friendly Markdown."""
+    #Render the four precomputed iTelos stages as Markdown
     lines = ["## Purpose Definition", f"Richiesta: {_md_value(purpose['request'])}", "CQ recuperate:"]
     if purpose["cq_candidates"]:
         for candidate in purpose["cq_candidates"]:
             lines.extend([
                 f"- **CQ {candidate['rank']}**: {_md_value(candidate['cq'])}",
                 f"  - Rilevanza BM25: `{candidate['retrieval_score']:.3f}`; termini corrispondenti: {_md_terms(candidate['retrieval_matches'])}",
+                f"  - Termini specifici: {_md_terms(candidate['retrieval_specific_matches'])}",
                 f"  - Profilo d'intento: {_md_value(candidate['intent_profile']) if candidate['intent_profile'] else 'non annotato'}",
                 f"  - Termini del profilo: {_md_terms(candidate['profile_terms'])}",
+                f"  - Uso nello scope: `{'attivo' if candidate in purpose['active_cq_candidates'] else 'solo riferimento'}`",
                 f"  - Supporto: `{candidate['answerability'] or 'not_annotated'}`; stato query: `{candidate['query_status'] or 'not_annotated'}`; few-shot: `{candidate['include_in_few_shot']}`",
                 f"  - Forma query: `{candidate['query_form']}`; variabili restituite: {_md_terms(candidate['projected_variables'])}",
                 f"  - Termini della query CQ: {_md_terms(candidate['query_terms'])}",
@@ -301,7 +344,7 @@ def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entit
 
     lines.extend([
         "", "## Knowledge Definition",
-        f"- CQ di riferimento per lo scope: {_md_value(knowledge['active_cq']) if knowledge['active_cq'] else 'nessuna'}",
+        f"- CQ di riferimento nello scope: {_md_value(knowledge['active_cq']) if knowledge['active_cq'] else 'nessuna'}",
         f"- Entità candidate: {_md_terms(knowledge['candidate_entities'])}",
         f"- Relazioni candidate: {_md_terms(knowledge['candidate_relations'])}",
         f"- Attributi candidati: {_md_terms(knowledge['candidate_attributes'])}",
@@ -332,7 +375,7 @@ def render_itelos_markdown(purpose: dict, language: dict, knowledge: dict, entit
 
 
 def build_itelos_context(user_question: str, examples: list[dict], void_schema: dict) -> str:
-    """Run Purpose, Language, Knowledge and Entity preparation without LLM calls."""
+    #Run Purpose, Language, Knowledge and Entity preparation
     if not os.path.exists(TELEOLOGY_PATH):
         raise FileNotFoundError(f"Teleontologia non trovata: {TELEOLOGY_PATH}")
     ontology = rdflib.Graph()
